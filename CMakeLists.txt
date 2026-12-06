@@ -47,13 +47,12 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # FreeRTOS kernel（按你工程里的实际路径：portable/ARM_CM3）
     Third_Party/FreeRTOS/tasks.c
     Third_Party/FreeRTOS/queue.c
     Third_Party/FreeRTOS/list.c
-    # 裁剪：timers/event_groups/stream_buffer/croutine 本项目不用，不参与编译
     Third_Party/FreeRTOS/portable/ARM_CM3/MemMang/heap_4.c
     Third_Party/FreeRTOS/portable/ARM_CM3/port.c
+    Core/BSP/lcd.c
 )
 
 # Add include paths
@@ -61,6 +60,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Third_Party/FreeRTOS/include                 # FreeRTOS.h / task.h / queue.h ...
     Third_Party/FreeRTOS/portable/ARM_CM3        # portmacro.h
     Third_Party/FreeRTOS                         # FreeRTOSConfig.h
+    Core/BSP
 )
 
 # Add project symbols (macros)

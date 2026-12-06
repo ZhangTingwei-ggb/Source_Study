@@ -22,8 +22,10 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "FreeRTOS.h"
+#include "lcd.h"
 #include "task.h"
 /* USER CODE END Includes */
+
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
@@ -42,6 +44,8 @@
 /* Private variables ---------------------------------------------------------*/
 UART_HandleTypeDef huart1;
 
+SRAM_HandleTypeDef hsram1;
+
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -50,6 +54,7 @@ UART_HandleTypeDef huart1;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
+static void MX_FSMC_Init(void);
 /* USER CODE BEGIN PFP */
 static void LcdTask(void *argument){
   ( void ) argument;
@@ -80,7 +85,7 @@ static void UartTask(void *argument){
   {
     loopCnt++;
 
-    /* 串口打印占位（需要 _write 重定向或 BSP_UART_Send 后才能开）：
+    /* 串口打印占位（需�? _write 重定向或 BSP_UART_Send 后才能开）：
      * printf( "[uart] loop=%lu tick=%lu\r\n", loopCnt, xTaskGetTickCount() ); */
     ( void ) loopCnt;
 
@@ -128,6 +133,8 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART1_UART_Init();
+  MX_FSMC_Init();
+  LCD_Init();
   /* USER CODE BEGIN 2 */
   HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_RESET);
@@ -137,6 +144,16 @@ int main(void)
   xTaskCreate(LcdTask, "LcdTask", TASK_STACK_DEPTH, NULL, LCD_TASK_PRIO, NULL);
   xTaskCreate(Dht11Task, "Dht11Task", TASK_STACK_DEPTH, NULL, DHT11_TASK_PRIO, NULL);
   xTaskCreate(UartTask, "UartTask", TASK_STACK_DEPTH, NULL, UART_TASK_PRIO, NULL);
+
+  LCD_ShowString( 12,   8, "DHT11 MONITOR", LCD_COLOR_TEXT );
+  LCD_ShowString( 12,  44, "Temperature",   LCD_COLOR_LABEL );
+  LCD_ShowString( 12,  72, "--.- C",        LCD_COLOR_TEMP );
+  LCD_ShowString( 12, 108, "Humidity",      LCD_COLOR_LABEL );
+  LCD_ShowString( 12, 136, "--.- %",        LCD_COLOR_HUMI );
+  LCD_ShowString( 12, 172, "Voltage",       LCD_COLOR_LABEL );
+  LCD_ShowString( 12, 200, "-.-- V",        LCD_COLOR_TEXT );
+  LCD_ShowString( 12, 236, "Status: WAIT",  LCD_COLOR_WARN );
+  LCD_ShowString( 12, 272, "OK:0    E:0   ", LCD_COLOR_LABEL );
 
   vTaskStartScheduler();
   /* USER CODE END 2 */
@@ -243,6 +260,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOG_CLK_ENABLE();
+  __HAL_RCC_GPIOD_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
@@ -300,6 +318,63 @@ static void MX_GPIO_Init(void)
 /* USER CODE END MX_GPIO_Init_2 */
 }
 
+/* FSMC initialization function */
+static void MX_FSMC_Init(void)
+{
+
+  /* USER CODE BEGIN FSMC_Init 0 */
+
+  /* USER CODE END FSMC_Init 0 */
+
+  FSMC_NORSRAM_TimingTypeDef Timing = {0};
+
+  /* USER CODE BEGIN FSMC_Init 1 */
+
+  /* USER CODE END FSMC_Init 1 */
+
+  /** Perform the SRAM1 memory initialization sequence
+  */
+  hsram1.Instance = FSMC_NORSRAM_DEVICE;
+  hsram1.Extended = FSMC_NORSRAM_EXTENDED_DEVICE;
+  /* hsram1.Init */
+  hsram1.Init.NSBank = FSMC_NORSRAM_BANK4;
+  hsram1.Init.DataAddressMux = FSMC_DATA_ADDRESS_MUX_DISABLE;
+  hsram1.Init.MemoryType = FSMC_MEMORY_TYPE_SRAM;
+  hsram1.Init.MemoryDataWidth = FSMC_NORSRAM_MEM_BUS_WIDTH_16;
+  hsram1.Init.BurstAccessMode = FSMC_BURST_ACCESS_MODE_DISABLE;
+  hsram1.Init.WaitSignalPolarity = FSMC_WAIT_SIGNAL_POLARITY_LOW;
+  hsram1.Init.WrapMode = FSMC_WRAP_MODE_DISABLE;
+  hsram1.Init.WaitSignalActive = FSMC_WAIT_TIMING_BEFORE_WS;
+  hsram1.Init.WriteOperation = FSMC_WRITE_OPERATION_ENABLE;
+  hsram1.Init.WaitSignal = FSMC_WAIT_SIGNAL_DISABLE;
+  hsram1.Init.ExtendedMode = FSMC_EXTENDED_MODE_DISABLE;
+  hsram1.Init.AsynchronousWait = FSMC_ASYNCHRONOUS_WAIT_DISABLE;
+  hsram1.Init.WriteBurst = FSMC_WRITE_BURST_DISABLE;
+  /* Timing */
+  Timing.AddressSetupTime = 2;
+  Timing.AddressHoldTime = 15;
+  Timing.DataSetupTime = 4;
+  Timing.BusTurnAroundDuration = 15;
+  Timing.CLKDivision = 16;
+  Timing.DataLatency = 17;
+  Timing.AccessMode = FSMC_ACCESS_MODE_A;
+  /* ExtTiming */
+
+  if (HAL_SRAM_Init(&hsram1, &Timing, NULL) != HAL_OK)
+  {
+    Error_Handler( );
+  }
+
+  /** Disconnect NADV
+  */
+
+  __HAL_AFIO_FSMCNADV_DISCONNECTED();
+
+  /* USER CODE BEGIN FSMC_Init 2 */
+
+  /* USER CODE END FSMC_Init 2 */
+}
+
 /* USER CODE BEGIN 4 */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
@@ -317,9 +392,9 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   }
 }
 
-/* FreeRTOS 安全钩子：配置里已打开栈溢出检查(2)和堆失败钩子(1)，
- * 不实现这两个函数链接会报 undefined reference。S11 会详细解释。
- * 出错时点亮双 LED 并停机。 */
+/* FreeRTOS 安全钩子：配置里已打�?栈溢出检�?(2)和堆失败钩子(1)�?
+ * 不实现这两个函数链接会报 undefined reference。S11 会详细解释�??
+ * 出错时点亮双 LED 并停机�?? */
 void vApplicationStackOverflowHook( TaskHandle_t xTask, char *pcTaskName )
 {
   ( void ) xTask;
