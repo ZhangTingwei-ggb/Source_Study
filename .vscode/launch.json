@@ -1,0 +1,21 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "stlinkgdbtarget",
+            "request": "launch",
+            "name": "STM32Cube: ST-Link Debug (Source_Study)",
+            "origin": "snippet",
+            "cwd": "${workspaceFolder}",
+            "preBuild": "${command:st-stm32-ide-debug-launch.build}",
+            "program": "${workspaceFolder}/build/Debug/Source_Study.elf",
+            "runEntry": "main",
+            "imagesAndSymbols": [
+                {
+                    "imageFileName": "${workspaceFolder}/build/Debug/Source_Study.elf",
+                    "symbolFileName": "${workspaceFolder}/build/Debug/Source_Study.elf"
+                }
+            ]
+        }
+    ]
+}
