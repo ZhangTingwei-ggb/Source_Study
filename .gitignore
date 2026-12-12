@@ -1,3 +1,5 @@
 build
 mx.scratch
+.venv-s4-tests/
+__pycache__/
 !.settings

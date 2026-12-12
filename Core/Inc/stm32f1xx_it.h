@@ -18,8 +18,8 @@
 /* USER CODE END Header */
 
 /* Define to prevent recursive inclusion -------------------------------------*/
-#ifndef __STM32F1xx_IT_H
-#define __STM32F1xx_IT_H
+#ifndef SOURCE_STUDY_STM32F1XX_IT_H
+#define SOURCE_STUDY_STM32F1XX_IT_H
 
 #ifdef __cplusplus
  extern "C" {
@@ -59,7 +59,6 @@ void EXTI0_IRQHandler(void);
 void EXTI3_IRQHandler(void);
 void EXTI4_IRQHandler(void);
 void TIM1_UP_IRQHandler(void);
-void USART1_IRQHandler(void);
 /* USER CODE BEGIN EFP */
 
 /* USER CODE END EFP */
@@ -68,4 +67,4 @@ void USART1_IRQHandler(void);
 }
 #endif
 
-#endif /* __STM32F1xx_IT_H */
+#endif /* SOURCE_STUDY_STM32F1XX_IT_H */

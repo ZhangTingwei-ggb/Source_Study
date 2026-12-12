@@ -19,24 +19,26 @@
 
 > 供电二选一：ST-Link 的 3.3V 或板载 USB，不要同时怼两路。
 
-## S0.2 工具链检查（已替你查过）
+## S0.2 在实际构建终端检查工具链
 
 在你准备用来敲代码的 PowerShell 里逐条验证：
 
 ```powershell
-arm-none-eabi-gcc --version    # 已装：14.3.1，PATH 里有
-ninja --version                # 已装：D:\ninja\ninja-win
-cmake --version                # 当前机器上【没找到】，需要装 ≥3.22
+arm-none-eabi-gcc --version    # Verify ARM GCC in this terminal.
+ninja --version               # Verify Ninja in this terminal.
+cmake --version               # CMake 3.22 or newer is required.
 ```
 
-安装 CMake（二选一）：
+当前电脑的 STM32 扩展已经安装了 CMake、Ninja 和 ARM GCC，工具在用户目录的 `AppData/Local/stm32cube/bundles` 中。VS Code 的扩展构建可以找到它们，普通 PowerShell 若没配置 PATH 仍会提示找不到命令；这时先使用扩展提供的构建入口或把实际 `bin` 目录加入 PATH，无需重复安装。
+
+仅在工具确实未安装时，才安装 CMake，例如：
 
 ```powershell
 winget install --id Kitware.CMake
 ```
 
 或去 cmake.org 下载 Windows x64 安装包，勾选 **Add CMake to the system PATH for all users**。
-装完**关闭并重新打开 PowerShell**，再跑一次 `cmake --version`，看到 `cmake version 3.x` 才算好。
+装完或修改 PATH 后，**关闭并重新打开 PowerShell**，再跑一次 `cmake --version`，版本至少为 3.22；4.x 也满足要求。
 
 VS Code 装扩展：`C/C++`、`CMake Tools`、`Cortex-Debug`（后两个用于构建/调试， Cortex-Debug 本阶段不强制）。
 
@@ -52,8 +54,8 @@ D:\STM32CubeMX-6.11.1-Win\project\Source_Study\    ← 你自己建，CubeMX 也
 
 ```powershell
 cd D:\STM32CubeMX-6.11.1-Win\project\Source_Study
-cmake --preset Debug                          # 配置，生成 build/Debug
-cmake --build --preset Debug                  # 编译，产物 build/Debug/Source_Study.elf
+cmake --preset Debug                          # Configure build/Debug.
+cmake --build --preset Debug                  # Build build/Debug/Source_Study.elf.
 arm-none-eabi-objcopy -O binary build\Debug\Source_Study.elf build\Debug\firmware.bin
 arm-none-eabi-size build\Debug\Source_Study.elf
 ```
@@ -146,8 +148,8 @@ extern "C" {
 
 void Error_Handler(void);
 
-/* S1: CubeMX 按 S1.2 的 User Label 生成的引脚宏。
- * 如果你的 CubeMX 生成的名字不同，以生成的为准，并把 main.c 里的宏同步改掉。 */
+/* S1: Pin names generated from the CubeMX user labels.
+ * Keep these names consistent with the generated main.h and all callers. */
 #define KEY1_Pin GPIO_PIN_3
 #define KEY1_GPIO_Port GPIOE
 #define KEY1_EXTI_IRQn EXTI3_IRQn
@@ -178,33 +180,33 @@ void Error_Handler(void);
 ```c
 #include "main.h"
 
-/* 私有函数原型 */
+/* Private function prototypes. */
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 
 /* --------------------------------------------------------------------------
- * main：最小系统。此阶段还没有 FreeRTOS，就是裸机超级循环。
- * 注意：HAL_Delay() 依赖 1ms 滴答，而滴答来自 TIM1（CubeMX 的 Timebase Source）。
+ * S1 uses a bare-metal main loop; FreeRTOS is introduced in S2.
+ * HAL_Delay() uses the 1 ms HAL tick supplied by TIM1.
  * ------------------------------------------------------------------------ */
 int main(void)
 {
-  /* 复位外设、初始化 Flash 接口与 HAL 库（内部会调 HAL_InitTick -> TIM1） */
+  /* Reset peripherals and initialize HAL, including the TIM1 time base. */
   HAL_Init();
 
-  /* 系统时钟：HSE 8MHz -> PLL x9 -> 72MHz */
+  /* System clock: HSE 8 MHz -> PLL x9 -> 72 MHz. */
   SystemClock_Config();
 
-  /* GPIO（LED / 按键 EXTI / 背光 / DHT11 数据脚） */
+  /* Configure LEDs, key interrupts, backlight, and the DHT11 data pin. */
   MX_GPIO_Init();
 
-  /* 精英板 LED：高电平点亮，所以 RESET 是灭 */
+  /* This project's LEDs are active high; RESET turns them off. */
   HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
 
-  /* LCD 背光先不亮；S3 里 LCD_Init() 之后再打开 */
+  /* Keep the backlight off until LCD initialization in S3. */
   HAL_GPIO_WritePin(LCD_BL_GPIO_Port, LCD_BL_Pin, GPIO_PIN_RESET);
 
-  /* DHT11 数据脚空闲保持高；S4 会改成"推挽输出高 -> 输入"切换读时序 */
+  /* Idle high; S4 switches between open-drain output and released input. */
   HAL_GPIO_WritePin(DHT11_DATA_GPIO_Port, DHT11_DATA_Pin, GPIO_PIN_SET);
 
   for (;;)
@@ -216,9 +218,8 @@ int main(void)
 }
 
 /* --------------------------------------------------------------------------
- * SystemClock_Config：与原工程 main.c 完全一致，照敲一遍理解时钟树。
- * SystemClock_Config 结束后：SYSCLK=72MHz, HCLK=72MHz,
- *                            PCLK1=36MHz(APB1), PCLK2=72MHz(APB2)。
+ * Configure the system clock tree.
+ * SYSCLK=72MHz, HCLK=72MHz, PCLK1=36MHz, PCLK2=72MHz.
  * ------------------------------------------------------------------------ */
 void SystemClock_Config(void)
 {
@@ -251,7 +252,7 @@ void SystemClock_Config(void)
 }
 
 /* --------------------------------------------------------------------------
- * MX_GPIO_Init：输出脚给初值，输入脚配 EXTI，最后把 EXTI 中断优先级设为 6。
+ * Set initial output levels, configure pins, then enable EXTI at priority 6.
  * ------------------------------------------------------------------------ */
 static void MX_GPIO_Init(void)
 {
@@ -262,46 +263,46 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOG_CLK_ENABLE();
 
-  /* 输出初值：LED 灭、背光灭、DHT11 数据线空闲高 */
+  /* Initial levels: LEDs off, backlight off, DHT11 bus idle high. */
   HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(LCD_BL_GPIO_Port, LCD_BL_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(DHT11_DATA_GPIO_Port, DHT11_DATA_Pin, GPIO_PIN_SET);
 
-  /* PE3 / PE4：按键按下接地 -> 下降沿，内部上拉 */
+  /* PE3 / PE4: falling-edge key inputs with internal pull-ups. */
   GPIO_InitStruct.Pin  = KEY1_Pin | KEY0_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
 
-  /* PE5：LED1 推挽输出 */
+  /* PE5: LED1 push-pull output. */
   GPIO_InitStruct.Pin   = LED1_Pin;
   GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull  = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(LED1_GPIO_Port, &GPIO_InitStruct);
 
-  /* PA0：KEY_UP 按下接 3.3V -> 上升沿，内部下拉 */
+  /* PA0: rising-edge KEY_UP input with an internal pull-down. */
   GPIO_InitStruct.Pin  = KEY_UP_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
   HAL_GPIO_Init(KEY_UP_GPIO_Port, &GPIO_InitStruct);
 
-  /* PB0 背光 + PB5 LED0：推挽输出 */
+  /* PB0 backlight and PB5 LED0: push-pull outputs. */
   GPIO_InitStruct.Pin   = LCD_BL_Pin | LED0_Pin;
   GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull  = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-  /* PG9：DHT11 数据脚，当前先当普通输出用 */
+  /* PG9: ordinary output here; the S4 driver changes its mode at runtime. */
   GPIO_InitStruct.Pin   = DHT11_DATA_Pin;
   GPIO_InitStruct.Mode  = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull  = GPIO_PULLUP;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(DHT11_DATA_GPIO_Port, &GPIO_InitStruct);
 
-  /* 三个 EXTI：优先级 6（给 FreeRTOS 留安全余量），并使能 */
+  /* Enable all three key interrupts at logical priority 6. */
   HAL_NVIC_SetPriority(EXTI0_IRQn, 6, 0);
   HAL_NVIC_EnableIRQ(EXTI0_IRQn);
   HAL_NVIC_SetPriority(EXTI3_IRQn, 6, 0);
@@ -311,8 +312,8 @@ static void MX_GPIO_Init(void)
 }
 
 /* --------------------------------------------------------------------------
- * EXTI 回调：stm32f1xx_it.c 里的 EXTI0/3/4_IRQHandler 会自动调到这里。
- * 按键只翻转 LED，不消抖——消抖是 S7 之后 BSP 层的事。
+ * Called through the HAL from EXTI0/3/4_IRQHandler in stm32f1xx_it.c.
+ * This initial exercise toggles LEDs without debouncing.
  * ------------------------------------------------------------------------ */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
@@ -327,8 +328,8 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 }
 
 /* --------------------------------------------------------------------------
- * TIM1 时基的周期回调：HAL 用 TIM1 代替 SysTick 产生 1ms 滴答。
- * 这个函数必须留在 main.c（原工程也是这样）；SysTick 以后交给 FreeRTOS。
+ * TIM1 supplies the 1 ms HAL tick; retain this callback.
+ * SysTick is reserved for FreeRTOS from S2 onward.
  * ------------------------------------------------------------------------ */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
@@ -338,7 +339,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
   }
 }
 
-/* 错误处理：先关全局中断，死循环。以后可以用点灯区分错误来源。 */
+/* Disable interrupts and halt so the debugger can inspect the failure. */
 void Error_Handler(void)
 {
   __disable_irq();
@@ -436,21 +437,20 @@ endif()
 
 set(CMAKE_PROJECT_NAME Source_Study)
 
-# CubeMX 生成的工具链文件：arm-none-eabi + Cortex-M3 + 链接脚本
+# CubeMX toolchain: ARM GCC, Cortex-M3, and the linker script.
 include("cmake/gcc-arm-none-eabi.cmake")
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
-enable_language(C ASM)
-project(${CMAKE_PROJECT_NAME})
+project(${CMAKE_PROJECT_NAME} LANGUAGES C ASM)
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
 add_executable(${CMAKE_PROJECT_NAME})
 
-# CubeMX 生成的 HAL/CMSIS/启动文件/main.c 等都在 cmake/stm32cubemx 这个 INTERFACE 库里
+# CubeMX supplies HAL, CMSIS, startup, and main.c through an INTERFACE target.
 add_subdirectory(cmake/stm32cubemx)
 
-# 【以后每阶段在这里追加 target_sources(...)，S1 暂时没有手写模块】
+# Add project-owned sources here in later stages.
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx

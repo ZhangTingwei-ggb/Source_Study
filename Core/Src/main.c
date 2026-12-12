@@ -22,18 +22,38 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "FreeRTOS.h"
-#include "lcd.h"
 #include "task.h"
+#include "bsp_adc.h"
+#include "dht11.h"
+#include "lcd.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+/** @brief S4 debugger view; only App_SensorTask writes this structure. */
+typedef struct
+{
+  DHT11_Data_t dht;
+  uint16_t adc_raw;
+  uint16_t voltage_mv;
+  HAL_StatusTypeDef adc_status;
+  uint8_t dht_ok;
+  uint32_t sample_count;
+  uint32_t dht_error_count;
+  uint32_t adc_error_count;
+} App_SensorDebug_t;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+/* FreeRTOS stack depths are in StackType_t words: 256 words = 1024 bytes. */
+#define APP_TASK_STACK_WORDS       256U
+#define APP_SENSOR_TASK_PRIORITY   3U
+#define APP_UART_TASK_PRIORITY     4U
+#define APP_LCD_TASK_PRIORITY      2U
+#define APP_SENSOR_INTERVAL_MS     2000U
+#define APP_LCD_HEARTBEAT_MS       1000U
+#define APP_UART_HEARTBEAT_MS      2000U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -42,65 +62,110 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
-UART_HandleTypeDef huart1;
-
 SRAM_HandleTypeDef hsram1;
 
 /* USER CODE BEGIN PV */
-
+/* Debugger-only data, not a task-to-task communication mechanism. */
+static volatile App_SensorDebug_t s_sensor_debug = {0};
+static volatile uint32_t s_uart_heartbeat_count = 0U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
-static void MX_USART1_UART_Init(void);
 static void MX_FSMC_Init(void);
 /* USER CODE BEGIN PFP */
-static void LcdTask(void *argument){
-  ( void ) argument;
-
-  while(1)
-  {
-    HAL_GPIO_TogglePin(LED0_GPIO_Port, LED0_Pin);
-    vTaskDelay( pdMS_TO_TICKS( 1000U ) );
-  }
-}
-
-static void Dht11Task(void *argument){
-  ( void ) argument;
-
-  while(1)
-  {
-    HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
-    vTaskDelay( pdMS_TO_TICKS( 500U ) );
-  }
-}
-
-static void UartTask(void *argument){
-  ( void ) argument;
-
-  uint32_t loopCnt = 0U;
-
-  while(1)
-  {
-    loopCnt++;
-
-    /* 串口打印占位（需�? _write 重定向或 BSP_UART_Send 后才能开）：
-     * printf( "[uart] loop=%lu tick=%lu\r\n", loopCnt, xTaskGetTickCount() ); */
-    ( void ) loopCnt;
-
-    HAL_GPIO_TogglePin(LCD_BL_GPIO_Port, LCD_BL_Pin);
-    vTaskDelay( pdMS_TO_TICKS( 2000U ) );
-  }
-}
+static void App_LcdTask(void *p_argument);
+static void App_SensorTask(void *p_argument);
+static void App_UartTask(void *p_argument);
+static void App_DrawStaticScreen(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-#define TASK_STACK_DEPTH        256U
-#define DHT11_TASK_PRIO         3U
-#define UART_TASK_PRIO          4U
-#define LCD_TASK_PRIO           2U
+/** @brief Draw the S3 screen once; live values are introduced in S5. */
+static void App_DrawStaticScreen(void)
+{
+  LCD_ShowString(12U,   8U, "DHT11 MONITOR", LCD_COLOR_TEXT);
+  LCD_ShowString(12U,  44U, "Temperature",   LCD_COLOR_LABEL);
+  LCD_ShowString(12U,  72U, "--.- C",        LCD_COLOR_TEMP);
+  LCD_ShowString(12U, 108U, "Humidity",      LCD_COLOR_LABEL);
+  LCD_ShowString(12U, 136U, "--.- %",        LCD_COLOR_HUMI);
+  LCD_ShowString(12U, 172U, "Voltage",       LCD_COLOR_LABEL);
+  LCD_ShowString(12U, 200U, "-.-- V",        LCD_COLOR_TEXT);
+  LCD_ShowString(12U, 236U, "Status: WAIT",  LCD_COLOR_WARN);
+  LCD_ShowString(12U, 272U, "OK:0    E:0   ", LCD_COLOR_LABEL);
+}
+
+/** @brief Initialize the panel after FSMC, draw labels, then blink LED0. */
+static void App_LcdTask(void *p_argument)
+{
+  (void)p_argument;
+
+  LCD_Init();
+  App_DrawStaticScreen();
+
+  for (;;)
+  {
+    HAL_GPIO_TogglePin(LED0_GPIO_Port, LED0_Pin);
+    vTaskDelay(pdMS_TO_TICKS(APP_LCD_HEARTBEAT_MS));
+  }
+}
+
+/** @brief Sample both sensors; publish results only for debugger inspection. */
+static void App_SensorTask(void *p_argument)
+{
+  DHT11_Data_t dht = {0};
+  uint16_t raw = 0U;
+  uint16_t voltage_mv = 0U;
+  uint8_t dht_ok;
+  HAL_StatusTypeDef adc_status;
+
+  (void)p_argument;
+  DHT11_Init();
+
+  for (;;)
+  {
+    dht_ok = DHT11_Read(&dht);
+    adc_status = BSP_ADC_TryReadRaw(&raw);
+    if (adc_status == HAL_OK)
+    {
+      voltage_mv = BSP_ADC_ToMillivolt(raw);
+      HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
+    }
+
+    /* Keep the last good numbers, but expose the current attempt's status. */
+    s_sensor_debug.dht = dht;
+    s_sensor_debug.dht_ok = dht_ok;
+    s_sensor_debug.adc_raw = raw;
+    s_sensor_debug.voltage_mv = voltage_mv;
+    s_sensor_debug.adc_status = adc_status;
+    if (dht_ok == 0U)
+    {
+      ++s_sensor_debug.dht_error_count;
+    }
+    if (adc_status != HAL_OK)
+    {
+      ++s_sensor_debug.adc_error_count;
+    }
+    ++s_sensor_debug.sample_count;
+
+    /* Set a breakpoint here, after the complete frame and ADC conversion. */
+    vTaskDelay(pdMS_TO_TICKS(APP_SENSOR_INTERVAL_MS));
+  }
+}
+
+/** @brief Keep the S2 third task; UART hardware is introduced in S6. */
+static void App_UartTask(void *p_argument)
+{
+  (void)p_argument;
+
+  for (;;)
+  {
+    ++s_uart_heartbeat_count;
+    vTaskDelay(pdMS_TO_TICKS(APP_UART_HEARTBEAT_MS));
+  }
+}
 /* USER CODE END 0 */
 
 /**
@@ -132,30 +197,34 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
-  MX_USART1_UART_Init();
   MX_FSMC_Init();
-  LCD_Init();
   /* USER CODE BEGIN 2 */
+  BSP_ADC_Init();
+
   HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(LCD_BL_GPIO_Port, LCD_BL_Pin, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(DHT11_DATA_GPIO_Port, DHT11_DATA_Pin, GPIO_PIN_SET);
 
-  xTaskCreate(LcdTask, "LcdTask", TASK_STACK_DEPTH, NULL, LCD_TASK_PRIO, NULL);
-  xTaskCreate(Dht11Task, "Dht11Task", TASK_STACK_DEPTH, NULL, DHT11_TASK_PRIO, NULL);
-  xTaskCreate(UartTask, "UartTask", TASK_STACK_DEPTH, NULL, UART_TASK_PRIO, NULL);
-
-  LCD_ShowString( 12,   8, "DHT11 MONITOR", LCD_COLOR_TEXT );
-  LCD_ShowString( 12,  44, "Temperature",   LCD_COLOR_LABEL );
-  LCD_ShowString( 12,  72, "--.- C",        LCD_COLOR_TEMP );
-  LCD_ShowString( 12, 108, "Humidity",      LCD_COLOR_LABEL );
-  LCD_ShowString( 12, 136, "--.- %",        LCD_COLOR_HUMI );
-  LCD_ShowString( 12, 172, "Voltage",       LCD_COLOR_LABEL );
-  LCD_ShowString( 12, 200, "-.-- V",        LCD_COLOR_TEXT );
-  LCD_ShowString( 12, 236, "Status: WAIT",  LCD_COLOR_WARN );
-  LCD_ShowString( 12, 272, "OK:0    E:0   ", LCD_COLOR_LABEL );
+  if (xTaskCreate(App_LcdTask, "lcd", APP_TASK_STACK_WORDS, NULL,
+                  APP_LCD_TASK_PRIORITY, NULL) != pdPASS)
+  {
+    Error_Handler();
+  }
+  if (xTaskCreate(App_SensorTask, "sensor", APP_TASK_STACK_WORDS, NULL,
+                  APP_SENSOR_TASK_PRIORITY, NULL) != pdPASS)
+  {
+    Error_Handler();
+  }
+  if (xTaskCreate(App_UartTask, "uart", APP_TASK_STACK_WORDS, NULL,
+                  APP_UART_TASK_PRIORITY, NULL) != pdPASS)
+  {
+    Error_Handler();
+  }
 
   vTaskStartScheduler();
+  /* A successful scheduler start never returns. */
+  Error_Handler();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -165,9 +234,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    HAL_GPIO_TogglePin(LED1_GPIO_Port, LED1_Pin);
-    HAL_GPIO_TogglePin(LED0_GPIO_Port, LED0_Pin);
-    HAL_Delay(500u);
   }
   /* USER CODE END 3 */
 }
@@ -209,39 +275,6 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-}
-
-/**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USART1_UART_Init(void)
-{
-
-  /* USER CODE BEGIN USART1_Init 0 */
-
-  /* USER CODE END USART1_Init 0 */
-
-  /* USER CODE BEGIN USART1_Init 1 */
-
-  /* USER CODE END USART1_Init 1 */
-  huart1.Instance = USART1;
-  huart1.Init.BaudRate = 115200;
-  huart1.Init.WordLength = UART_WORDLENGTH_8B;
-  huart1.Init.StopBits = UART_STOPBITS_1;
-  huart1.Init.Parity = UART_PARITY_NONE;
-  huart1.Init.Mode = UART_MODE_TX_RX;
-  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USART1_Init 2 */
-
-  /* USER CODE END USART1_Init 2 */
-
 }
 
 /**
@@ -392,26 +425,19 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
   }
 }
 
-/* FreeRTOS 安全钩子：配置里已打�?栈溢出检�?(2)和堆失败钩子(1)�?
- * 不实现这两个函数链接会报 undefined reference。S11 会详细解释�??
- * 出错时点亮双 LED 并停机�?? */
-void vApplicationStackOverflowHook( TaskHandle_t xTask, char *pcTaskName )
+/* FreeRTOS requires these hooks when stack and allocation checks are enabled.
+ * Use the same visible failure state as initialization failures. */
+void vApplicationStackOverflowHook(TaskHandle_t task_handle, char *p_task_name)
 {
-  ( void ) xTask;
-  ( void ) pcTaskName;
+  (void)task_handle;
+  (void)p_task_name;
 
-  __disable_irq();
-  HAL_GPIO_WritePin( LED0_GPIO_Port, LED0_Pin, GPIO_PIN_SET );
-  HAL_GPIO_WritePin( LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET );
-  for( ;; ) { }
+  Error_Handler();
 }
 
-void vApplicationMallocFailedHook( void )
+void vApplicationMallocFailedHook(void)
 {
-  __disable_irq();
-  HAL_GPIO_WritePin( LED0_GPIO_Port, LED0_Pin, GPIO_PIN_SET );
-  HAL_GPIO_WritePin( LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET );
-  for( ;; ) { }
+  Error_Handler();
 }
 /* USER CODE END 4 */
 
@@ -445,6 +471,8 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  HAL_GPIO_WritePin(LED0_GPIO_Port, LED0_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
   while (1)
   {
   }
@@ -462,8 +490,9 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+  (void)file;
+  (void)line;
+  Error_Handler();
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */

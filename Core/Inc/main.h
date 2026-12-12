@@ -19,8 +19,8 @@
 /* USER CODE END Header */
 
 /* Define to prevent recursive inclusion -------------------------------------*/
-#ifndef __MAIN_H
-#define __MAIN_H
+#ifndef SOURCE_STUDY_MAIN_H
+#define SOURCE_STUDY_MAIN_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -83,4 +83,4 @@ void Error_Handler(void);
 }
 #endif
 
-#endif /* __MAIN_H */
+#endif /* SOURCE_STUDY_MAIN_H */

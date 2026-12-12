@@ -1,5 +1,7 @@
 # S3　LCD / FSMC 静态显示
 
+> 当前 S4 版本由 `App_LcdTask()` 先调用 `LCD_Init()`，再绘制固定页面；在传感器教程中验证采样时，屏幕占位符保持不变是正常行为。新旧任务命名及阅读顺序见 [S1～S4 学习路线](LEARN_S1-S4_学习路线.md)。
+
 > **依赖阶段**：S0（工具链）+ S1（最小系统、72MHz、TIM1 时基、PB0 背光）已完成；**建议先做 S2（FreeRTOS 三任务骨架）**，本阶段的临时测试代码要放进任务或 `main()`，有任务结构会更顺。
 > **目标**：让 2.8 寸 ILI9341 屏亮起来，显示静态标题和固定标签；理解"写一个内存地址就是在写屏幕"这件事。
 > **对照答案**：原工程 `Source/Core/BSP/lcd.h`、`lcd.c`、`lcdfont.h`，以及 `Source/Docs/LCD_Guide.md`（只读，不要改原工程）。
@@ -11,7 +13,7 @@
 很多初学者看到 `PB0` 这根线，会以为"一个 PB0 就控制了 LCD"。**不对。**
 
 - **PB0 只控制背光**（LCD_BL，高电平点亮），它跟画面内容没有任何关系。
-- **真正的数据通道是 FSMC**：16 根数据线 `PD0~PD15`、片选 `PG12(FSMC_NE4)`、寄存器选择 `PG0(FSMC_A10)`、写信号 `PD5(FSMC_NWE)`、读信号 `PD4(FSMC_NOE)`。
+- **真正的数据通道是 FSMC**：逻辑数据线 D0～D15 分布在 GPIOD/GPIOE，不等于物理引脚 PD0～PD15 连续排列。片选 `PG12(FSMC_NE4)`、寄存器选择 `PG0(FSMC_A10)`、写信号 `PD5(FSMC_NWE)`、读信号 `PD4(FSMC_NOE)`。
 
 把 PB0 拉高，屏只是"亮"；如果 FSMC 没配好，你看到的是**亮着的白屏或黑屏**，没有任何文字。反过来，屏不亮先查 PB0 和排线，屏亮但没图像查 FSMC 和初始化顺序。
 
@@ -23,7 +25,9 @@
 
 | 屏信号 | 接到 MCU | CubeMX 里的名字 | 作用 |
 |---|---|---|---|
-| D0~D15 | PD0~PD15 | FSMC_D0~FSMC_D15 | 16 位并行数据总线 |
+| D0～D3 | PD14、PD15、PD0、PD1 | FSMC_D0～FSMC_D3 | 数据低 4 位 |
+| D4～D12 | PE7～PE15 | FSMC_D4～FSMC_D12 | 数据中间 9 位 |
+| D13～D15 | PD8～PD10 | FSMC_D13～FSMC_D15 | 数据高 3 位 |
 | CS | PG12 | **FSMC_NE4**（Bank4 片选） | 低电平选中这块屏 |
 | RS | PG0 | **FSMC_A10** | **0 = 写命令，1 = 写数据** |
 | WR | PD5 | FSMC_NWE | 写 strobe |
@@ -86,8 +90,8 @@
 结构体里 `LCD_RAM` 的偏移是 2，要让它的地址带上 bit11，结构体基址就必须是 `0x800 - 2 = 0x7FE`。于是：
 
 ```c
-LCD->LCD_REG = 0x2A;   /* 看似赋值，实际是在总线上产生一次 RS=0 的写 */
-LCD->LCD_RAM = 0x55;   /* RS=1，写一个参数/像素 */
+LCD->LCD_REG = 0x2A;   /* Memory-mapped write with RS=0: send a command. */
+LCD->LCD_RAM = 0x55;   /* RS=1: send a parameter or pixel. */
 ```
 
 **如果你把 RS 接到了别的地址线（不是 A10），这个魔数必须重算**，否则命令和数据全写错地方，表现就是白屏或花屏。
@@ -103,8 +107,8 @@ LCD->LCD_RAM = 0x55;   /* RS=1，写一个参数/像素 */
 ### 文件 1：`Core/BSP/lcd.h`（整份敲）
 
 ```c
-#ifndef __LCD_H
-#define __LCD_H
+#ifndef SOURCE_STUDY_LCD_H
+#define SOURCE_STUDY_LCD_H
 
 #include "main.h"
 
@@ -178,9 +182,7 @@ typedef struct
 
 #define LCD         ( ( LCD_TypeDef * ) LCD_BASE )
 
-/* Backlight: PB0, high = on */
-#define LCD_BL_GPIO_Port    GPIOB
-#define LCD_BL_Pin          GPIO_PIN_0
+/* Backlight: PB0, high = on. Pin definitions come from main.h. */
 
 /* ---------------------------------------------------------------------------
  * Colours, RGB565
@@ -214,7 +216,7 @@ void LCD_Clear( uint16_t color );
  * one it replaces, or pad it with trailing spaces. */
 void LCD_ShowString( uint16_t x, uint16_t y, const char *str, uint16_t color );
 
-#endif /* __LCD_H */
+#endif /* SOURCE_STUDY_LCD_H */
 ```
 
 ### 文件 2：`Core/BSP/lcd.c`（整份敲）
@@ -425,17 +427,17 @@ void LCD_ShowString( uint16_t x, uint16_t y, const char *str, uint16_t color )
 **如果 S2 已经建好了 `target_sources(...)` 和 `target_include_directories(...)`**（原工程就是这种结构），往里加两行：
 
 ```cmake
-# 在 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ...) 里追加：
+# Append to target_sources(${CMAKE_PROJECT_NAME} PRIVATE ...).
     Core/BSP/lcd.c
 
-# 在 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ...) 里追加：
+# Append to target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ...).
     Core/BSP                                      # lcd.h / lcdfont.h / dht11.h ...
 ```
 
 **如果还是 S1 那份精简版 CMakeLists**（没有任何 `target_sources`），就在 `add_subdirectory(cmake/stm32cubemx)` 之后、`target_link_libraries(...)` 之前整段加上：
 
 ```cmake
-# S3: LCD 驱动
+# S3: LCD driver.
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/BSP/lcd.c
 )
@@ -453,7 +455,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 在 `main()` 里、`MX_FSMC_Init()` 之后、`vTaskStartScheduler()` 之前（或者放进 S2 的某个任务体里）临时加：
 
 ```c
-LCD_Init();   /* 必须在 MX_FSMC_Init() 之后！内部开背光并清黑屏 */
+LCD_Init();   /* Call after MX_FSMC_Init(); enables the backlight and clears the panel. */
 
 LCD_ShowString( 12,   8, "DHT11 MONITOR", LCD_COLOR_TEXT );
 LCD_ShowString( 12,  44, "Temperature",   LCD_COLOR_LABEL );
@@ -470,7 +472,7 @@ LCD_ShowString( 12, 272, "OK:0    E:0   ", LCD_COLOR_LABEL );
 
 **每行都不超过 15 字符**：字体 16×24，屏宽 240px，`240 / 16 = 15`。最后那行 `"OK:0    E:0   "` 是 14 字符（含尾部空格），刚好给 S5 的 `OK:%-4lu E:%-4lu` 留位置。
 
-> S5 会用 `LcdTask` 里的完整 UI 逻辑替换掉这段临时代码。
+> S5 会用 `App_LcdTask` 里的完整 UI 逻辑替换掉这段临时代码。
 
 ---
 

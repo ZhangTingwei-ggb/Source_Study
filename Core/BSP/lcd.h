@@ -1,5 +1,5 @@
-#ifndef __LCD_H
-#define __LCD_H
+#ifndef SOURCE_STUDY_LCD_H
+#define SOURCE_STUDY_LCD_H
 
 #include "main.h"
 
@@ -73,9 +73,7 @@ typedef struct
 
 #define LCD         ( ( LCD_TypeDef * ) LCD_BASE )
 
-/* Backlight: PB0, high = on */
-#define LCD_BL_GPIO_Port    GPIOB
-#define LCD_BL_Pin          GPIO_PIN_0
+/* Backlight: PB0, high = on. Pin definitions come from main.h. */
 
 /* ---------------------------------------------------------------------------
  * Colours, RGB565
@@ -109,4 +107,4 @@ void LCD_Clear( uint16_t color );
  * one it replaces, or pad it with trailing spaces. */
 void LCD_ShowString( uint16_t x, uint16_t y, const char *str, uint16_t color );
 
-#endif /* __LCD_H */
+#endif /* SOURCE_STUDY_LCD_H */
